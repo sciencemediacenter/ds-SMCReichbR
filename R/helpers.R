@@ -281,7 +281,7 @@ copy_table_from_postgres_to_duckdb <- function(
   geometry_column = NULL
 ) {
   if (!is.null(geometry_column)) {
-    # For geometry tables, convert WKB_BLOB to proper GEOMETRY type
+    # For geometry tables, ensure the geometry column ends up as GEOMETRY
     # Get all columns except geometry
     cols_query <- glue_sql(
       "SELECT column_name FROM information_schema.columns 
@@ -304,11 +304,32 @@ copy_table_from_postgres_to_duckdb <- function(
       geometry_column
     ))
 
-    # Build SELECT with ST_GeomFromWKB for geometry column
+    # Determine how the postgres_scanner delivers the geometry column.
+    # Newer postgres extension versions map PostGIS geometry -> DuckDB GEOMETRY
+    # automatically (when spatial is loaded); older ones return raw WKB as BLOB.
+    # ST_GeomFromWKB() only accepts BLOB, so wrap it only when needed.
+    geo_type <- tolower(dbGetQuery(
+      con_duck,
+      glue_sql(
+        "SELECT column_type FROM (DESCRIBE SELECT {`geometry_column`}
+         FROM pg_src.{`pg_schema`}.{`table_name`})",
+        .con = con_duck
+      )
+    )$column_type[1])
+
+    geom_expr <- if (grepl("geometry", geo_type, fixed = TRUE)) {
+      # Already a native GEOMETRY -> take it as-is
+      quoted_geom
+    } else {
+      # Raw WKB (BLOB) -> convert to GEOMETRY
+      paste0("ST_GeomFromWKB(", quoted_geom, ")")
+    }
+
+    # Build SELECT with geometry column last
     cols_sql <- paste(
       c(
         quoted_cols,
-        paste0("ST_GeomFromWKB(", quoted_geom, ") AS ", quoted_geom)
+        paste0(geom_expr, " AS ", quoted_geom)
       ),
       collapse = ", "
     )
