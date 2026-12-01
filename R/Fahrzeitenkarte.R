@@ -352,6 +352,9 @@ Szenario_Berechnung <- function(
     entfernungsdaten_quoted,
     ' e
             ON ts."Krankenhaus_Standortnummer" = e."Krankenhaus_Standortnummer"
+        -- missing travel times (no route) never make a hospital the nearest;
+        -- grid cells without any travel time are not covered
+        WHERE e."Fahrzeit_Sekunden" IS NOT NULL
     ),
     ranked_data AS (
         -- exactly one row per grid cell: the fastest hospital; ties are

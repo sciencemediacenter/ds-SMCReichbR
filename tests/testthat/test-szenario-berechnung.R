@@ -114,6 +114,39 @@ test_that("Szenario_Berechnung counts only inhabited grid cells for coverage", {
   expect_equal(result$Prozent_Abgedeckt_pro_Gemeinde, 2 / 3 * 100)
 })
 
+test_that("Szenario_Berechnung ignores missing travel times", {
+  con <- create_split_layout_db()
+  on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
+  # G2: missing travel time for K0 must not beat K1;
+  # G3: only missing travel times -> not covered
+  DBI::dbAppendTable(
+    con,
+    "Entfernungsdaten_subset",
+    data.frame(
+      Gitterzellen_ID = c("G2", "G3"),
+      Krankenhaus_Standortnummer = c("K0", "K0"),
+      Fahrzeit_Sekunden = c(NA_real_, NA_real_),
+      Fahrstrecke_Meter = c(NA_real_, NA_real_)
+    )
+  )
+  csv <- write_scenario_csv(c("K0", "K1", "K2"))
+
+  grid <- Szenario_Berechnung(
+    krankenhaus_standortnummern_csv_path = csv,
+    con = con,
+    entfernungsdaten_table = "Entfernungsdaten_subset",
+    gitterzellen_layout = "Gemeinde_and_Einwohner_mapping_split",
+    return_gitterzellen_daten = TRUE
+  )
+
+  expect_setequal(grid$Gitterzellen_ID, c("G1", "G2"))
+  expect_false(anyNA(grid$Fahrzeit_Sekunden))
+  expect_equal(
+    grid$Krankenhaus_Standortnummer[grid$Gitterzellen_ID == "G2"],
+    "K1"
+  )
+})
+
 test_that("load_duckdb_extension loads built-in parquet without INSTALL", {
   con <- DBI::dbConnect(duckdb::duckdb(), dbdir = ":memory:")
   on.exit(DBI::dbDisconnect(con, shutdown = TRUE))
