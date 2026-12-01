@@ -353,22 +353,25 @@ Szenario_Berechnung <- function(
     ' e
             ON ts."Krankenhaus_Standortnummer" = e."Krankenhaus_Standortnummer"
     ),
-    min_times AS (
+    ranked_data AS (
+        -- exactly one row per grid cell: the fastest hospital; ties are
+        -- broken deterministically by Krankenhaus_Standortnummer so that
+        -- grid cells (and their population) are never counted twice
         SELECT
-            "Gitterzellen_ID",
-            MIN("Fahrzeit_Sekunden") AS min_fahrzeit
-        FROM joined_data
-        GROUP BY "Gitterzellen_ID"
+            jd.*,
+            ROW_NUMBER() OVER (
+                PARTITION BY jd."Gitterzellen_ID"
+                ORDER BY jd."Fahrzeit_Sekunden", jd."Krankenhaus_Standortnummer"
+            ) AS rn
+        FROM joined_data jd
     ),
     filtered_data AS (
         SELECT
-            jd."Krankenhaus_Standortnummer",
-            jd."Gitterzellen_ID",
-            jd."Fahrzeit_Sekunden"
-        FROM joined_data jd
-        INNER JOIN min_times mt ON
-            jd."Gitterzellen_ID" = mt."Gitterzellen_ID" AND
-            jd."Fahrzeit_Sekunden" = mt.min_fahrzeit
+            rd."Krankenhaus_Standortnummer",
+            rd."Gitterzellen_ID",
+            rd."Fahrzeit_Sekunden"
+        FROM ranked_data rd
+        WHERE rd.rn = 1
     )
     SELECT
         fd."Krankenhaus_Standortnummer",
@@ -440,6 +443,9 @@ Szenario_Berechnung <- function(
 
   # Calculate total inhabited grid cells per administrative unit
   # (This replaces mv_bewohnte_gitterzellen_pro_gemeinde)
+  # Only grid cells with Einwohner > 0 count as inhabited. This matters for
+  # the split layout, where Gitterzellen_Gemeinde_Mapping contains all grid
+  # cells (inhabited or not).
   bewohnte_gitterzellen <- as_tibble(dbGetQuery(
     con,
     paste0(
@@ -453,6 +459,7 @@ Szenario_Berechnung <- function(
       ' ge
       LEFT JOIN "Verwaltungsgebiete_Mapping" vm
         ON ge."Gemeindeschluessel" = vm."Gemeindeschluessel"
+      WHERE ge."Einwohner" > 0
       GROUP BY vm."',
       id_col,
       '"'

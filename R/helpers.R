@@ -207,6 +207,34 @@ check_primary_key_exists <- function(
   nrow(constraints_table) > 0
 }
 
+#' Install (if necessary) and load a DuckDB extension
+#'
+#' Runs `INSTALL` only when the extension is not yet installed. Extensions
+#' that are statically linked into the DuckDB build (e.g. parquet) or that
+#' were installed earlier are only loaded. This avoids network access for
+#' built-in extensions, which fails e.g. with duckdb 2.0.1 on Windows
+#' (HTTP 307 when trying to download parquet).
+#'
+#' @param con A DuckDB connection.
+#' @param extension Name of the extension (e.g. "spatial", "parquet").
+#' @return Invisibly, `TRUE`.
+#' @keywords internal
+load_duckdb_extension <- function(con, extension) {
+  info <- dbGetQuery(
+    con,
+    "SELECT installed, loaded FROM duckdb_extensions() WHERE extension_name = ?",
+    params = list(extension)
+  )
+  if (nrow(info) == 1 && isTRUE(info$loaded)) {
+    return(invisible(TRUE))
+  }
+  if (nrow(info) == 0 || !isTRUE(info$installed)) {
+    dbExecute(con, glue_sql("INSTALL {`extension`}", .con = con))
+  }
+  dbExecute(con, glue_sql("LOAD {`extension`}", .con = con))
+  invisible(TRUE)
+}
+
 #' Connect to a DuckDB database
 #'
 #' Creates a connection to a DuckDB database file and optionally loads
@@ -231,10 +259,10 @@ connect_to_duckdb_db <- function(
     error = function(e) stop("Could not connect to DuckDB: ", e$message)
   )
   if (load_spatial) {
-    dbExecute(con, "INSTALL spatial; LOAD spatial;")
+    load_duckdb_extension(con, "spatial")
   }
   if (load_parquet) {
-    dbExecute(con, "INSTALL parquet; LOAD parquet;")
+    load_duckdb_extension(con, "parquet")
   }
   if (expose_connection_to_viewer) {
     connection_view(con)
@@ -249,7 +277,7 @@ connect_to_duckdb_db <- function(
 #' @param con A DuckDB connection.
 #' @export
 attach_duckdb_to_postgres <- function(con) {
-  dbExecute(con, "INSTALL postgres_scanner; LOAD postgres_scanner;")
+  load_duckdb_extension(con, "postgres_scanner")
   attach_string <- glue(
     "dbname={Sys.getenv('DB')} host={Sys.getenv('HOST')} user={Sys.getenv('USER')} password={Sys.getenv('PASSWORD')} port={Sys.getenv('PORT')}"
   )
